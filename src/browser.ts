@@ -65,11 +65,14 @@ export interface WatchInstruction {
   expiresAt: string;
 }
 export type BuyerPurchase =
-  | { status: 'settled' | 'pending'; intentId: string; chargeMinor: number; currency: string; paymentState?: string; agentName?: string }
+  | { status: 'settled' | 'pending'; intentId: string; chargeMinor: number; currency: string; paymentState?: string; agentName?: string;
+      /** Set on a basket buy: its reservation and the priced lines (integer minor units). */
+      reservationId?: string; lines?: BasketPurchaseLine[] }
   | { status: 'sca_required'; purchaseId: string; challenge: { expiresAt: string } }
   | { status: 'sca_required'; purchaseId?: never; challenge?: never }
   | { status: 'pending'; purchaseId: string }
   | { status: 'refused' | 'error'; outcome: unknown };
+export interface BasketPurchaseLine { lineNo: number; tierId: string; quantity: number; unitPriceMinor: number; subtotalMinor: number }
 export type BuyerPurchaseStatus = 'pending' | 'sca_required' | 'settled' | 'refused' | 'cancelled' | 'expired';
 export interface BuyerPurchaseState { authenticationRetry?: boolean; provider?: 'stripe' | 'adyen'; purchaseId: string; status: BuyerPurchaseStatus; chargeMinor?: number; currency?: string; challenge?: { expiresAt: string }; result?: PaymentResult }
 export interface BuyerReceipt { intentId: string; status: 'settled' | 'pending' | 'refused'; chargeMinor: number; currency: string; paymentState?: string }
@@ -118,6 +121,18 @@ export function createBuyerClient(opts: BuyerClientOptions) {
     buy: (input: { agentId: string; tierId: string; quantity: number; attemptId: string }) => {
       if (typeof input.attemptId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.attemptId)) throw new TypeError('A saved UUID attemptId is required');
       return call<BuyerPurchase>('POST', `/agents/${encodeURIComponent(input.agentId)}/buy`, { tierId: input.tierId, quantity: input.quantity, attemptId: input.attemptId });
+    },
+    /** Several ticket types (ticket + add-ons) reserved all-or-nothing and paid as ONE charge. Same attempt rule as buy(): save attemptId first, reuse it after an uncertain response; a reused attemptId with other lines is refused. */
+    buyBasket: (input: { agentId: string; lines: Array<{ tierId: string; quantity: number }>; attemptId: string }) => {
+      if (typeof input.attemptId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.attemptId)) throw new TypeError('A saved UUID attemptId is required');
+      if (!Array.isArray(input.lines) || !input.lines.length) throw new TypeError('A basket needs at least one line');
+      // Refused, never stripped: a line naming seats would otherwise be bought without them.
+      for (const line of input.lines) {
+        const extra = Object.keys(line).filter((k) => k !== 'tierId' && k !== 'quantity');
+        if (extra.length) throw new TypeError(`A basket line takes only tierId and quantity (got ${extra.join(', ')})`);
+      }
+      return call<BuyerPurchase>('POST', `/agents/${encodeURIComponent(input.agentId)}/buy`, {
+        lines: input.lines.map((l) => ({ tierId: l.tierId, quantity: l.quantity })), attemptId: input.attemptId });
     },
     /** Recover this purchase; never start a new buy after an uncertain response or a challenge. */
     purchase: (purchaseId: string) => call<BuyerPurchaseState>('GET', `/purchases/${encodeURIComponent(purchaseId)}`),
