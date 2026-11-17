@@ -241,6 +241,34 @@ export interface WebhookEndpoint {
   createdAt: string;
 }
 
+/** One buyer's queued purchase at your shops (`GET /v1/integration/watches`). */
+export interface MerchantBuyerWatch {
+  id: string;
+  /** `firing` = being bought right now; `awaiting_sca` = waiting for the buyer's bank approval;
+   *  `paused` = needs the buyer on Alyte's page. Active = queued | paused | firing | awaiting_sca. */
+  status: 'queued' | 'paused' | 'firing' | 'awaiting_sca' | 'fired' | 'failed' | 'cancelled' | 'expired';
+  merchantId: string;
+  /** The Alyte tier id, as in the integration catalogue. */
+  tierId: string;
+  /** Absent when the tier or event no longer exists. */
+  tierTitle?: string;
+  eventTitle?: string;
+  quantity: number;
+  agentId: string;
+  createdAt: string;
+  expiresAt?: string;
+  /** Why a queued purchase is waiting, as the dispatcher last decided. */
+  waitingReason?: 'access_window' | 'price_target' | 'stock' | 'whole_party' | 'purchase_limit';
+  /** When the buyer's next opening starts (with `access_window`). */
+  nextEligibleAt?: string;
+}
+
+/** A page of one buyer's queued purchases; pass `nextCursor` back as `cursor` for the next page. */
+export interface MerchantBuyerWatchList {
+  watches: MerchantBuyerWatch[];
+  nextCursor?: string;
+}
+
 /** Agent adoption + per-tier watch demand for one shop (counts only). */
 export interface MerchantInsights {
   agents: { total: number; alyte: number; byoa: number; readyToBuy: number };

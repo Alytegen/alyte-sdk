@@ -13,6 +13,7 @@ import type {
   PaymentRow,
   WebhookEndpoint,
   MerchantInsights,
+  MerchantBuyerWatchList,
   InventoryCatalog,
   InventoryLocation,
   InventoryLocationBinding,
@@ -246,6 +247,22 @@ export class AlyteMerchant {
 
   getPayment(intentId: string): Promise<unknown> {
     return this.t.request('GET', `/v1/integration/payments/${encodeURIComponent(intentId)}`);
+  }
+
+  /**
+   * ONE buyer's queued purchases at your shops, newest first. `buyerRef` is the `byr_…` id the
+   * buyer-session mint returned. Only your account is searched: the same buyer's purchases at
+   * another merchant never appear. `status: 'active'` (default) returns queued, paused, firing and
+   * awaiting_sca; `'all'` adds the history. Read only — cancelling stays with the buyer on Alyte's
+   * page. Lets you show a signed-in buyer their waiting agents without minting a buyer session.
+   */
+  buyerWatches(buyerRef: string, opts: { status?: 'active' | 'all'; merchantId?: string; limit?: number; cursor?: string } = {}): Promise<MerchantBuyerWatchList> {
+    const q = new URLSearchParams({ buyerRef });
+    if (opts.status) q.set('status', opts.status);
+    if (opts.merchantId) q.set('merchantId', opts.merchantId);
+    if (opts.limit) q.set('limit', String(opts.limit));
+    if (opts.cursor) q.set('cursor', opts.cursor);
+    return this.t.request('GET', `/v1/integration/watches?${q.toString()}`);
   }
 
   /** Agent adoption + per-tier watch demand for a shop (counts only — the
