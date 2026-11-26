@@ -1,7 +1,8 @@
 import { AlyteApiError, Transport, type ClientOptions } from './http.js';
 import type { ConfirmOutcome, DiscoveredEvent, Hold, Merchant, Quote, Scheme } from './types.js';
 import { isReservationRefusal, type BasketQuote, type ConfirmReservationInput,
-  type ConfirmReservationOutcome, type Reservation, type ReserveBasketInput } from './baskets.js';
+  type ConfirmReservationOutcome, type RequestSeatOffersInput, type Reservation,
+  type ReserveBasketInput, type SeatOfferSet } from './baskets.js';
 
 /**
  * Agent buy-path client — the discover → quote → hold → confirm flow, with an
@@ -86,6 +87,16 @@ export class AlyteAgent {
   /** Read the current basket and every line, including any reconciliation state. Requires payments:read. */
   getReservation(reservationId: string): Promise<Reservation> {
     return this.t.request('GET', `/v1/reservations/${encodeURIComponent(reservationId)}`);
+  }
+
+  /** BSR-4a · ask for held seat offers under an offer-mode reservation (max 5 offers, max 60s hold). */
+  requestOffers(reservationId: string, input: RequestSeatOffersInput = {}): Promise<SeatOfferSet> {
+    return this.t.request('POST', `/v1/reservations/${encodeURIComponent(reservationId)}/offers`, input);
+  }
+
+  /** BSR-4a · choose one held seat offer and promote its seats onto the reservation before quoting/confirming. */
+  selectOffer(reservationId: string, offerId: string): Promise<Reservation> {
+    return this.t.request('POST', `/v1/reservations/${encodeURIComponent(reservationId)}/offers/${encodeURIComponent(offerId)}/select`, {});
   }
 
   /** Lock one total for all held lines; the response retains each line's price. */

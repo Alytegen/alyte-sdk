@@ -1,10 +1,57 @@
 import type { Hold, PaymentResult, Quote, Scheme } from './types.js';
 
-/** One requested tier in an all-or-nothing basket. Repeated tiers are merged by the server. */
+export interface SeatRowRange {
+  from?: string;
+  to?: string;
+  exclude?: string[];
+}
+
+export interface SeatRequestLimits {
+  zones?: string[];
+  sections?: string[];
+  rows?: Record<string, SeatRowRange>;
+  traits?: { require?: string[]; exclude?: string[] };
+  together?: boolean;
+  allowSplit?: boolean;
+  blockSize?: number;
+}
+
+export interface SeatRequestPreferences {
+  zoneOrder?: string[];
+  rowPosition?: 'front' | 'middle' | 'back';
+  traits?: { prefer?: string[]; avoid?: string[] };
+  tradeoff?: 'cheaper' | 'better_seats' | 'balanced';
+}
+
+export interface SeatRequest {
+  limits: SeatRequestLimits;
+  preferences?: SeatRequestPreferences;
+}
+
+export interface AllocatedSeat {
+  seatId: string;
+  section?: string;
+  row?: string;
+  number?: string;
+  label?: string;
+  traits?: string[];
+}
+
+/** One requested tier in a basket. Repeated tiers are merged when no per-line limits/seats are given. */
 export interface BasketLineInput {
   tierId: string;
-  /** Whole units, 1..999 per submitted line. Partial fills are not supported. */
+  /** Whole units, 1..999 per submitted line. */
   quantity: number;
+  /** BSR-1 · fewest acceptable units if retained; defaults to quantity. */
+  minQuantity?: number;
+  /** BSR-1 · false permits dropping this line; defaults to true. */
+  required?: boolean;
+  /** D14 · retained quantity must be a positive multiple of step. */
+  step?: number;
+  /** SB-4b · exact chosen seat ids (provider-seated tiers only; mutually exclusive with seatRequest). */
+  seats?: string[];
+  /** BSR-3 · structured seat limits & preferences (provider-seated tiers with verified chart). */
+  seatRequest?: SeatRequest;
 }
 
 export interface ReserveBasketInput {
@@ -12,6 +59,40 @@ export interface ReserveBasketInput {
   lines: BasketLineInput[];
   scheme?: Scheme;
   geo?: string;
+  /** BSR-4a · reserve counts without immediate seat allocation so offers can be requested first. */
+  deferAllocation?: boolean;
+}
+
+export interface RequestSeatOffersInput {
+  /** Maximum offers to return (default 3, max 5). */
+  maxOffers?: number;
+  /** Maximum hold duration in milliseconds (default 60000, max 60000). */
+  maxHoldMs?: number;
+}
+
+export interface SeatOfferLine {
+  lineNo: number;
+  tierId: string;
+  status: 'filled' | 'reduced' | 'dropped';
+  quantity: number;
+  seats: AllocatedSeat[];
+  reason?: string;
+}
+
+export interface SeatOffer {
+  offerId: string;
+  adjacency: 'together' | 'split';
+  lines: SeatOfferLine[];
+}
+
+export interface SeatOfferSet {
+  offerSetId: string;
+  reservationId: string;
+  holdMs: number;
+  deadline: string;
+  offersLimited?: boolean;
+  chartVersion?: string;
+  offers: SeatOffer[];
 }
 
 export type ReservationStatus = 'held' | 'confirmed' | 'released' | 'expired' | 'reconcile';
@@ -22,6 +103,7 @@ export interface ReservationLine extends Omit<Hold, 'status'> {
   reservationId?: string;
   status: ReservationStatus;
   confirmToken?: string;
+  seats?: AllocatedSeat[];
 }
 
 export interface Reservation {
