@@ -14,6 +14,9 @@ import type {
   WebhookEndpoint,
   MerchantInsights,
   MerchantBuyerWatchList,
+  SeatingProvider,
+  SeatingProviderInput,
+  SeatingProviderTest,
   InventoryCatalog,
   InventoryLocation,
   InventoryLocationBinding,
@@ -286,6 +289,24 @@ export class AlyteMerchant {
       this.t.request('DELETE', `/v1/integration/webhooks/${encodeURIComponent(id)}`),
   };
 
+  /**
+   * The shop's seating system: the URLs Alyte calls to allocate and release seats, plus the optional
+   * venue chart, seat offers and partial allocation. Every Alyte call is signed like a webhook; verify it with
+   * `verifyWebhookSignature` and the signing secret.
+   */
+  readonly seatingProvider = {
+    /** Connect or change it (admin key). `signingSecret` is returned ONCE, on the first call or with
+     *  `rotateSecret`. A changed URL or secret, or enabling `partialAllocate`, needs `test()` again. */
+    put: (merchantId: string, input: SeatingProviderInput): Promise<{ seatingProvider: SeatingProvider; signingSecret?: string }> =>
+      this.t.request('PUT', `/v1/integration/merchants/${encodeURIComponent(merchantId)}/seating-provider`, input),
+    get: (merchantId: string): Promise<{ seatingProvider: SeatingProvider }> =>
+      this.t.request('GET', `/v1/integration/merchants/${encodeURIComponent(merchantId)}/seating-provider`),
+    /** Pings every configured URL. Resolves only when all answer 2xx; otherwise throws
+     *  `AlyteApiError` 409 `seating_provider_unverified` with the per-URL results in `details`. */
+    test: (merchantId: string): Promise<SeatingProviderTest> =>
+      this.t.request('POST', `/v1/integration/merchants/${encodeURIComponent(merchantId)}/seating-provider/test`, {}),
+  };
+
   readonly buyerSessions = {
     /**
      * Attest YOUR authenticated user → a single-use redeem link (15-min TTL).
@@ -300,6 +321,11 @@ export class AlyteMerchant {
       tierId?: string;
       /** Ticket count hint (1–10), requires tierId; permission and tier limits still govern. */
       quantity?: number;
+      /** Open Alyte's page on this event's instruction form. Must be an event of this shop. */
+      eventId?: string;
+      /** Seed a basket for ONE event (1–20 lines, no repeated ticket type); cannot be combined with
+       *  tierId/quantity. A hint only: the buyer reviews and confirms on Alyte's page. */
+      lines?: Array<{ tierId: string; quantity: number; minQuantity?: number; required?: boolean }>;
       /** Back-to-shop link, not an automatic redirect. HTTPS (local HTTP allowed);
        *  restricted to registered embed origins when configured. */
       returnUrl?: string;

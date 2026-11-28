@@ -286,3 +286,43 @@ export interface MerchantInsights {
     waiting?: { stock: number; whole_party: number; price_target: number; access_window: number };
   }>;
 }
+
+/** The shop's seating-system connection. The signing secret is never part of it. */
+export interface SeatingProvider {
+  merchantId: string;
+  allocateUrl: string;
+  releaseUrl: string;
+  /** Venue chart: enables seat requests (sections, rows, traits). */
+  chartUrl?: string;
+  /** Held seat offers the agent chooses from. */
+  offersUrl?: string;
+  /** Whether a seated basket may come back reduced or with a line dropped. */
+  partialAllocate: boolean;
+  status: 'pending' | 'verified';
+  verifiedAt?: string;
+  lastTestError?: string;
+  updatedAt: string;
+}
+
+export interface SeatingProviderInput {
+  allocateUrl: string;
+  releaseUrl: string;
+  /** `null` removes it. */
+  chartUrl?: string | null;
+  offersUrl?: string | null;
+  partialAllocate?: boolean;
+  rotateSecret?: boolean;
+}
+
+export interface SeatingProviderPing { ok: boolean; status?: number; error?: string }
+
+export interface SeatingProviderTest {
+  verified: true;
+  seatingProvider: SeatingProvider;
+  allocate: SeatingProviderPing;
+  release: SeatingProviderPing;
+  chart?: SeatingProviderPing;
+  offers?: SeatingProviderPing;
+  /** Chart problems that do not block verification (e.g. a group no ticket type can fill). */
+  chartWarnings?: string[];
+}

@@ -23,7 +23,8 @@ npm install @alytegen/sdk
 | `createWebhookHandler` / `verifyWebhookSignature` | webhook secret | your server | signed, at-least-once purchase events with typed dispatch |
 | `exchangeBuyerSession` / `createBuyerClient` / `openConsent` / `openChallenge` from `@alytegen/sdk/browser` | bounded buyer bearer | partner browser/chat | isolated consent and challenge continuation, then buy/watch/list/revoke within existing authority |
 
-The browser entry arrived in 0.4.0; 0.8.0 is the current release. See [the chat integration](./BROWSER.md) for setup,
+The browser entry arrived in 0.4.0; 0.8.0 is the current release, and `0.9.0-next` is the preview
+(`npm install @alytegen/sdk@next`, see [Preview](#preview-090-next)). See [the chat integration](./BROWSER.md) for setup,
 cookie-independent consent, reconnecting and handling uncertain purchases.
 
 ## Merchant: onboard in four calls
@@ -279,8 +280,9 @@ if (outcome.status === 'settled' && outcome.result.status === 'authorized'
 }
 ```
 
-A basket holds 1–20 lines from one merchant in one currency, atomically. Partial
-fills and seated allocation are not supported. The server enforces link rules,
+A basket holds 1–20 lines from one merchant in one currency, atomically. In 0.8.0 every line
+must fit in full; the preview adds baskets that may shrink within limits you set and seat
+requests (see [Preview](#preview-090-next)). The server enforces link rules,
 party-size limits, add-on permission and spending caps across the whole basket.
 The `BasketQuote` has `lines` and one `chargeMinor`; it has no single `unitPriceMinor`.
 
@@ -298,6 +300,55 @@ the saved reservation, inputs and idempotency key. Reserve is not idempotent: re
 it creates another hold. If a buyer abandons a known unpaid basket, call
 `releaseReservation(reservation.id)`; the server refuses release during payment.
 See [`examples/agent-basket.ts`](./examples/agent-basket.ts) for a runnable example.
+
+## Preview: 0.9.0-next
+
+`npm install @alytegen/sdk@next`. The preview works against Alyte's development environment
+(`https://dev.alytegen.com`); the stable environment does not run these features yet, and names
+may still change before 0.9.0.
+
+**Baskets that may shrink.** A line may carry `minQuantity` (fewest units worth having),
+`required: false` (the line may be left out) and `step` (keep a multiple, e.g. `2` for pairs).
+Alyte reserves the largest basket that fits the stock, the link rules and the buyer's
+permission, in your line order. `reservation.lineOutcomes` lists every requested line as
+`filled`, `reduced` or `dropped` with a `reason`; `reservation.lines` holds only what was reserved.
+
+```ts
+const reservation = await agent.reserveBasket({ lines: [
+  { tierId: adultTierId, quantity: 4, minQuantity: 2, step: 2 },
+  { tierId: parkingTierId, quantity: 1, required: false },
+] });
+for (const o of reservation.lineOutcomes ?? []) console.log(o.tierId, o.status, o.quantity, o.reason);
+```
+
+**Seat requests.** On a seated ticket type whose shop has a verified venue chart, a line may carry
+`seatRequest` instead of exact `seats`. `limits` are enforced (`sections`, `rows`, `traits`,
+`together`, `allowSplit`, `blockSize`); `preferences` only rank what the limits allow.
+`blockSize: 2` (pairs only) needs `allowSplit: true`.
+
+**Seat offers.** Reserve with `deferAllocation: true`, then `requestOffers(reservation.id)` returns
+up to five sets of concrete seats, held for at most 60 seconds (`holdMs`, `deadline`).
+`selectOffer(reservation.id, offerId)` puts the chosen seats on the reservation; then quote and
+confirm as usual. One offer set is open per buyer and event; asking again replaces it. After the
+deadline the call is refused with `seating_offer_expired`: ask for new offers, never assume the seats.
+
+```ts
+const held = await agent.reserveBasket({ deferAllocation: true, lines: [{ tierId, quantity: 2,
+  seatRequest: { limits: { sections: ['A'], together: true, allowSplit: false } } }] });
+const { offers } = await agent.requestOffers(held.id, { maxOffers: 3 });
+const reservation = await agent.selectOffer(held.id, offers[0]!.offerId);
+```
+
+**Browser (`@alytegen/sdk/browser`).** `buyBasket` lines take the same `minQuantity`, `required`,
+`step` and `seatRequest`; the result adds `lineOutcomes` and, when Alyte's agent chose between
+offers, `seatDecision`. A retry with the saved `attemptId` buys the same resolved basket or is
+refused with `basket_result_unavailable`: show that as final, never start a new buy for it.
+`watch` and `createWatch` take `lines` for a basket bought when it goes on sale
+(`watchCapabilities().basketLines` says whether the server supports it).
+
+**Merchant.** `seatingProvider.put / get / test` connect your seating system, including the
+optional `chartUrl`, `offersUrl` and `partialAllocate`. `buyerSessions.mint` takes `eventId` and
+`lines` to open Alyte's page on one event with a basket already filled in.
 
 ## Current API and console capabilities
 

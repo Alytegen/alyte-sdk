@@ -1,6 +1,7 @@
 /** Browser-only buyer connection. No merchant key or raw agent credential belongs here. */
 import { AlyteApiError } from './http.js';
 import type { DiscoveredEvent, PaymentResult, Scheme } from './types.js';
+import type { BasketLineOutcome, SeatDecision, SeatRequest } from './baskets.js';
 export { AlyteApiError } from './http.js';
 
 export interface BuyerConnection { bearer: string; buyerId: string; expiresAt: string }
@@ -16,7 +17,9 @@ export interface BuyerAgent {
   quantity: number; instrumentToken?: string; instrumentStatus?: 'ok' | 'missing'; mandates: BuyerMandate[];
 }
 export interface BuyerWatch {
+  /** On a basket watch, `tierId` and `quantity` are those of its first required line; read `lines` for the basket. */
   id: string; agentId: string; merchantId: string; tierId: string; quantity: number;
+  lines?: BuyerBasketLine[];
   status: 'queued' | 'paused' | 'firing' | 'awaiting_sca' | 'fired' | 'failed' | 'cancelled' | 'expired';
   result?: BuyerWatchResult; expiresAt?: string; createdAt: string; firedAt?: string;
   /** Absent on legacy watches and older servers: treat as availability. */
@@ -59,7 +62,8 @@ export interface WatchInstruction {
   /** Save the whole instruction (not the bearer) BEFORE sending; reuse this UUID after an uncertain response. */
   requestId: string;
   agentId: string;
-  request: { kind: 'ticketing'; tierId: string; quantity: number };
+  /** One ticket type, or `lines` for a basket (never both). */
+  request: { kind: 'ticketing'; tierId: string; quantity: number } | { kind: 'ticketing'; lines: BuyerBasketLine[] };
   condition: WatchCondition;
   /** ISO-8601 with an explicit offset, e.g. 2026-11-01T12:00:00Z. */
   expiresAt: string;
@@ -67,11 +71,21 @@ export interface WatchInstruction {
 export type BuyerPurchase =
   | { status: 'settled' | 'pending'; intentId: string; chargeMinor: number; currency: string; paymentState?: string; agentName?: string;
       /** Set on a basket buy: its reservation and the priced lines (integer minor units). */
-      reservationId?: string; lines?: BasketPurchaseLine[] }
-  | { status: 'sca_required'; purchaseId: string; challenge: { expiresAt: string } }
-  | { status: 'sca_required'; purchaseId?: never; challenge?: never }
+      reservationId?: string; lines?: BasketPurchaseLine[] } & BasketPurchaseDetail
+  | { status: 'sca_required'; purchaseId: string; challenge: { expiresAt: string } } & BasketPurchaseDetail
+  | { status: 'sca_required'; purchaseId?: never; challenge?: never } & BasketPurchaseDetail
   | { status: 'pending'; purchaseId: string }
-  | { status: 'refused' | 'error'; outcome: unknown };
+  | { status: 'refused' | 'error'; outcome: unknown } & BasketPurchaseDetail;
+/** Extra detail on a basket buy. `lineOutcomes` lists every requested line when the basket allowed a
+ *  smaller result; `seatDecision` records how Alyte's agent chose between seat offers. */
+export interface BasketPurchaseDetail { lineOutcomes?: BasketLineOutcome[]; seatDecision?: SeatDecision }
+/** One basket line the buyer asks for. `quantity` is the most wanted; `minQuantity`, `required: false`
+ *  and `step` say how far it may shrink. `seats` (exact ids) and `seatRequest` are mutually exclusive. */
+export interface BuyerBasketLine {
+  tierId: string; quantity: number;
+  minQuantity?: number; required?: boolean; step?: number;
+  seats?: string[]; seatRequest?: SeatRequest;
+}
 export interface BasketPurchaseLine { lineNo: number; tierId: string; quantity: number; unitPriceMinor: number; subtotalMinor: number }
 export type BuyerPurchaseStatus = 'pending' | 'sca_required' | 'settled' | 'refused' | 'cancelled' | 'expired';
 export interface BuyerPurchaseState { authenticationRetry?: boolean; provider?: 'stripe' | 'adyen'; purchaseId: string; status: BuyerPurchaseStatus; chargeMinor?: number; currency?: string; challenge?: { expiresAt: string }; result?: PaymentResult }
@@ -122,27 +136,31 @@ export function createBuyerClient(opts: BuyerClientOptions) {
       if (typeof input.attemptId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.attemptId)) throw new TypeError('A saved UUID attemptId is required');
       return call<BuyerPurchase>('POST', `/agents/${encodeURIComponent(input.agentId)}/buy`, { tierId: input.tierId, quantity: input.quantity, attemptId: input.attemptId });
     },
-    /** Several ticket types (ticket + add-ons) reserved all-or-nothing and paid as ONE charge. Same attempt rule as buy(): save attemptId first, reuse it after an uncertain response; a reused attemptId with other lines is refused. */
-    buyBasket: (input: { agentId: string; lines: Array<{ tierId: string; quantity: number; seats?: string[] }>; attemptId: string }) => {
+    /**
+     * Several ticket types (ticket + add-ons) reserved together and paid as ONE charge. All-or-nothing
+     * unless a line says how far it may shrink (`minQuantity`, `required: false`, `step`); the result's
+     * `lineOutcomes` then lists what each line got. Same attempt rule as buy(): save attemptId first and
+     * reuse it after an uncertain response. A retry buys the SAME resolved basket or is refused with
+     * `basket_result_unavailable`; a reused attemptId with other lines is refused.
+     */
+    buyBasket: (input: { agentId: string; lines: BuyerBasketLine[]; attemptId: string }) => {
       if (typeof input.attemptId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.attemptId)) throw new TypeError('A saved UUID attemptId is required');
-      if (!Array.isArray(input.lines) || !input.lines.length) throw new TypeError('A basket needs at least one line');
-      // Refused, never stripped: a line naming seats would otherwise be bought without them.
-      for (const line of input.lines) {
-        const extra = Object.keys(line).filter((k) => k !== 'tierId' && k !== 'quantity' && k !== 'seats');
-        if (extra.length) throw new TypeError(`A basket line takes only tierId, quantity and seats (got ${extra.join(', ')})`);
-      }
-      return call<BuyerPurchase>('POST', `/agents/${encodeURIComponent(input.agentId)}/buy`, {
-        lines: input.lines.map((l) => ({ tierId: l.tierId, quantity: l.quantity, ...(l.seats ? { seats: l.seats } : {}) })), attemptId: input.attemptId });
+      return call<BuyerPurchase>('POST', `/agents/${encodeURIComponent(input.agentId)}/buy`, { lines: basketLines(input.lines), attemptId: input.attemptId });
     },
     /** Recover this purchase; never start a new buy after an uncertain response or a challenge. */
     purchase: (purchaseId: string) => call<BuyerPurchaseState>('GET', `/purchases/${encodeURIComponent(purchaseId)}`),
     resumePurchase: (purchaseId: string) => call<BuyerPurchaseState>('POST', `/purchases/${encodeURIComponent(purchaseId)}/resume`, {}),
     cancelPurchase: (purchaseId: string) => call<BuyerPurchaseState>('POST', `/purchases/${encodeURIComponent(purchaseId)}/cancel`, {}),
     payment: (intentId: string) => call<BuyerReceipt>('GET', `/payments/${encodeURIComponent(intentId)}`),
-    watch: (input: { agentId: string; tierId: string; quantity: number; expiresInDays?: number }) => call<{ watch: BuyerWatch }>('POST', '/watches', input),
+    /** Queue one ticket type, or a basket with `lines` (never both). Ask `watchCapabilities()` for `basketLines` first. */
+    watch: (input: { agentId: string; expiresInDays?: number } & ({ tierId: string; quantity: number; lines?: never } | { lines: BuyerBasketLine[]; tierId?: never; quantity?: never })) => {
+      if (input.lines === undefined) return call<{ watch: BuyerWatch }>('POST', '/watches', input);
+      if ('tierId' in input || 'quantity' in input) throw new TypeError('A basket watch takes lines, not tierId or quantity');
+      return call<{ watch: BuyerWatch }>('POST', '/watches', { agentId: input.agentId, lines: basketLines(input.lines), ...(input.expiresInDays !== undefined ? { expiresInDays: input.expiresInDays } : {}) });
+    },
     cancelWatch: (watchId: string) => call<{ watch: BuyerWatch }>('DELETE', `/watches/${encodeURIComponent(watchId)}`),
     /** What this deployment enforces. Discovery only — the server still refuses anything unsupported. */
-    watchCapabilities: () => call<{ schemaVersion: 1; requestKinds: string[]; conditions: string[]; queuePolicy: string }>('GET', '/watch-capabilities'),
+    watchCapabilities: () => call<{ schemaVersion: 1; requestKinds: string[]; conditions: string[]; /** True when watches take basket `lines`. Absent on older servers. */ basketLines?: boolean; queuePolicy: string }>('GET', '/watch-capabilities'),
     /**
      * Conditional watch on its own strict route. Never falls back to `watch()` (which would drop the
      * condition) and never retries by itself: after an uncertain response, resend the SAME instruction.
@@ -150,6 +168,10 @@ export function createBuyerClient(opts: BuyerClientOptions) {
     createWatch: (input: WatchInstruction) => {
       if (typeof input.requestId !== 'string' || !UUID.test(input.requestId)) throw new TypeError('A saved UUID requestId is required');
       if (input.condition?.kind === 'price_at_or_below' && !Number.isSafeInteger(input.condition.maxChargeMinor)) throw new TypeError('maxChargeMinor must be an integer in minor units');
+      if ('lines' in input.request) {
+        if ('tierId' in input.request || 'quantity' in input.request) throw new TypeError('A basket watch takes lines, not tierId or quantity');
+        return call<{ watch: BuyerWatch; replayed: boolean }>('POST', '/watch-requests', { ...input, request: { kind: input.request.kind, lines: basketLines(input.request.lines) } });
+      }
       return call<{ watch: BuyerWatch; replayed: boolean }>('POST', '/watch-requests', input);
     },
     getWatch: (watchId: string, init?: { signal?: AbortSignal }) => call<{ watch: BuyerWatch }>('GET', `/watches/${encodeURIComponent(watchId)}`, undefined, init?.signal),
@@ -404,5 +426,23 @@ export function openChallenge(opts: ChallengeOptions): Promise<ChallengeResult> 
     timer = setTimeout(() => fail('challenge_unavailable'), opts.readyTimeoutMs ?? 15_000);
     iframe.addEventListener('error', () => fail('challenge_unavailable'), { once: true });
     opts.container.append(iframe);
+  });
+}
+
+const BASKET_LINE_KEYS = ['tierId', 'quantity', 'minQuantity', 'required', 'step', 'seats', 'seatRequest'] as const;
+/** Refused, never stripped: a mistyped field would otherwise be bought without the limit it meant to set. */
+function basketLines(lines: BuyerBasketLine[]): BuyerBasketLine[] {
+  if (!Array.isArray(lines) || !lines.length) throw new TypeError('A basket needs at least one line');
+  return lines.map((line) => {
+    const extra = Object.keys(line).filter((k) => !(BASKET_LINE_KEYS as readonly string[]).includes(k));
+    if (extra.length) throw new TypeError(`A basket line takes tierId, quantity, minQuantity, required, step, seats and seatRequest (got ${extra.join(', ')})`);
+    if (line.seats !== undefined && line.seatRequest !== undefined) throw new TypeError('A basket line takes seats or seatRequest, not both');
+    for (const k of ['quantity', 'minQuantity', 'step'] as const) {
+      if (line[k] !== undefined && !(Number.isSafeInteger(line[k]) && line[k]! > 0)) throw new TypeError(`${k} must be a positive integer`);
+    }
+    if (line.minQuantity !== undefined && line.minQuantity > line.quantity) throw new TypeError('minQuantity cannot exceed quantity');
+    const out: BuyerBasketLine = { tierId: line.tierId, quantity: line.quantity };
+    for (const k of ['minQuantity', 'required', 'step', 'seats', 'seatRequest'] as const) if (line[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = line[k];
+    return out;
   });
 }

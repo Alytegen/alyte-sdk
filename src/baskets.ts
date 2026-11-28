@@ -104,6 +104,8 @@ export interface ReservationLine extends Omit<Hold, 'status'> {
   status: ReservationStatus;
   confirmToken?: string;
   seats?: AllocatedSeat[];
+  /** 1-based position of this line in the reservation. */
+  lineNo?: number;
 }
 
 export interface Reservation {
@@ -118,6 +120,63 @@ export interface Reservation {
   expiresAt: string;
   createdAt: string;
   confirmToken?: string;
+  /** Every line you asked for, including dropped ones; `lines` holds only what was reserved.
+   *  Present when a line carried `minQuantity`, `required: false` or `step`. */
+  lineOutcomes?: BasketLineOutcome[];
+  /** Seats held in several zones while offers are open; they are not reserved lines until an offer is selected. */
+  provisionalClaims?: ProvisionalClaim[];
+}
+
+/** Why a line was reduced or dropped. Treat an unknown value as a generic reason. */
+export type BasketLineOutcomeReason =
+  | 'sold_out' | 'not_available' | 'shared_capacity' | 'per_purchase_limit' | 'link_rule' | 'step'
+  | 'spend_cap' | 'addon_cap' | 'addon_not_permitted' | 'party_quantity_limit' | 'purchase_limit'
+  | 'held_limit' | 'mandate_scope' | 'no_adjacent_seats' | 'seats_unavailable' | 'no_matching_seats'
+  | (string & {});
+
+/** What happened to one requested line of a basket that allowed a smaller result. */
+export interface BasketLineOutcome {
+  tierId: string;
+  requestedQuantity: number;
+  minQuantity: number;
+  required: boolean;
+  /** Units reserved; 0 when dropped. */
+  quantity: number;
+  status: 'filled' | 'reduced' | 'dropped';
+  reason?: BasketLineOutcomeReason;
+}
+
+export interface ProvisionalClaim {
+  lineNo: number;
+  primaryTierId?: string;
+  tierIds: string[];
+  quantity: number;
+  status: 'held' | 'promoted' | 'released' | 'expired';
+}
+
+/** How Alyte's agent picked between held seat offers. Structured only: no free text is recorded. */
+export interface SeatDecision {
+  version: 1;
+  chooserKind: 'rules' | 'model';
+  modelId?: string;
+  fallbackReason?: string;
+  chosenOfferId: string;
+  chosenProbability: number;
+  offerCount: number;
+  chosen: {
+    offerId: string;
+    totalPriceMinor: number;
+    currency: string;
+    adjacency: 'together' | 'split';
+    seatCount: number;
+    section?: string;
+    sectionLabel?: string;
+    row?: string;
+    traits: string[];
+    seats: AllocatedSeat[];
+  };
+  alternatives: Array<Record<string, unknown>>;
+  decidedAt: string;
 }
 
 export interface BasketQuoteLine {
