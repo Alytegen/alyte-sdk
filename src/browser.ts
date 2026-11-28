@@ -228,12 +228,37 @@ export interface ConsentResult { agentId: string; mandateId: string }
 export interface ConsentOptions {
   baseUrl: string; merchantId: string; bearer: string; container: HTMLElement;
   theme?: ConsentTheme; tierId?: string; quantity?: number; lang?: string;
+  /** Accessible title for the hosted iframe (WCAG 4.1.2 / EN 301 549). Defaults to a localized title matching `lang`. */
+  title?: string;
   /** Optional back link. Restricted to this host origin; the callback decides navigation. */
   returnUrl?: string; onNavigate?: (url: string) => void;
   /** Abort when your modal closes; removes the iframe and rejects with consent_cancelled. */
   signal?: AbortSignal;
   /** Bounds the initial ready handshake, not the buyer's time entering a code. Default 15s. */
   readyTimeoutMs?: number;
+}
+const CONSENT_IFRAME_TITLES: Record<string, string> = {
+  en: 'Alyte consent',
+  de: 'Alyte-Einwilligung',
+  es: 'Consentimiento de Alyte',
+  fr: 'Consentement Alyte',
+  hu: 'Alyte jóváhagyás',
+  pt: 'Consentimento Alyte',
+};
+const CHALLENGE_IFRAME_TITLES: Record<string, string> = {
+  en: 'Alyte bank authentication',
+  de: 'Alyte-Bankauthentifizierung',
+  es: 'Autenticación bancaria de Alyte',
+  fr: 'Authentification bancaire Alyte',
+  hu: 'Alyte banki hitelesítés',
+  pt: 'Autenticação bancária Alyte',
+};
+function iframeTitleFor(kind: 'consent' | 'challenge', lang?: string, override?: string): string {
+  const custom = override?.trim();
+  if (custom) return custom;
+  const primary = (lang || 'en').toLowerCase().split('-')[0] || 'en';
+  const map = kind === 'challenge' ? CHALLENGE_IFRAME_TITLES : CONSENT_IFRAME_TITLES;
+  return map[primary] ?? map.en!;
 }
 export class AlyteConsentError extends Error {
   constructor(readonly code: string) { super(`Alyte consent: ${code}`); this.name = 'AlyteConsentError'; }
@@ -265,7 +290,7 @@ export function openConsent(opts: ConsentOptions): Promise<ConsentResult> {
   }
   return new Promise((resolve, reject) => {
     const iframe = doc.createElement('iframe');
-    iframe.title = 'Alyte consent'; iframe.src = url.href; iframe.referrerPolicy = 'no-referrer';
+    iframe.title = iframeTitleFor('consent', opts.lang, opts.title); iframe.src = url.href; iframe.referrerPolicy = 'no-referrer';
     iframe.style.width = '100%'; iframe.style.height = '640px'; iframe.style.border = '0';
     let done = false, ready = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -342,7 +367,7 @@ export function openChallenge(opts: ChallengeOptions): Promise<ChallengeResult> 
   const statuses: BuyerPurchaseStatus[] = ['pending', 'sca_required', 'settled', 'refused', 'cancelled', 'expired'];
   return new Promise((resolve, reject) => {
     const iframe = doc.createElement('iframe');
-    iframe.title = 'Alyte bank authentication'; iframe.src = url.href; iframe.referrerPolicy = 'no-referrer';
+    iframe.title = iframeTitleFor('challenge', opts.lang, opts.title); iframe.src = url.href; iframe.referrerPolicy = 'no-referrer';
     iframe.style.width = '100%'; iframe.style.height = '640px'; iframe.style.border = '0';
     let done = false, ready = false;
     let timer: ReturnType<typeof setTimeout>;
