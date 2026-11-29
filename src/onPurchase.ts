@@ -32,6 +32,12 @@ export interface PaymentSettled {
   /** Fulfil on THIS, never by matching the amount to a price. */
   tierId: string;
   quantity: number;
+  /** Set on a basket payment (one charge for several items/tiers). Fulfil each entry of `lines`. */
+  reservationId?: string;
+  /** Set when a seating provider allocated seats (Alyte's reservation id). */
+  allocationId?: string;
+  /** Priced lines paid for by this payment (from the quote the charge matched). */
+  lines?: import('./types.js').PaymentLine[];
   /** Stable opaque buyer reference — never an email. */
   buyerRef: string;
 }

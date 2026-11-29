@@ -209,6 +209,25 @@ export interface BuyerSessionMint {
 }
 
 /** A row on the merchant payments feed (`GET /v1/integration/payments`). */
+export interface PaymentLineSeat {
+  seatId: string;
+  section?: string;
+  row?: string;
+  number?: string;
+  label?: string;
+}
+
+/** One priced line on a settled payment (basket or single-tier). */
+export interface PaymentLine {
+  lineNo: number;
+  holdId?: string;
+  tierId: string;
+  quantity: number;
+  unitPriceMinor?: number;
+  subtotalMinor?: number;
+  seats?: PaymentLineSeat[];
+}
+
 export interface PaymentRow {
   intentId: string;
   tenantId: string;
@@ -227,6 +246,12 @@ export interface PaymentRow {
    *  on legacy rows. */
   tierId?: string;
   quantity?: number;
+  /** Set on a basket payment (one charge for several items/tiers). Fulfil each entry of `lines`. */
+  reservationId?: string;
+  /** Set when a seating provider allocated seats (Alyte's reservation id). */
+  allocationId?: string;
+  /** Priced lines paid for by this payment (from the quote the charge matched). */
+  lines?: PaymentLine[];
   /** Stable opaque buyer reference (byr_…) — never an email. Map it to your own
    *  customer record at buyer-session mint time if you need contact details. */
   buyerRef?: string;
