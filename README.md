@@ -23,8 +23,7 @@ npm install @alytegen/sdk
 | `createWebhookHandler` / `verifyWebhookSignature` | webhook secret | your server | signed, at-least-once purchase events with typed dispatch |
 | `exchangeBuyerSession` / `createBuyerClient` / `openConsent` / `openChallenge` from `@alytegen/sdk/browser` | bounded buyer bearer | partner browser/chat | isolated consent and challenge continuation, then buy/watch/list/revoke within existing authority |
 
-The browser entry arrived in 0.4.0; 0.8.0 is the current release, and `0.9.0-next` is the preview
-(`npm install @alytegen/sdk@next`, see [Preview](#preview-090-next)). See [the chat integration](./BROWSER.md) for setup,
+The browser entry arrived in 0.4.0; 0.9.0 is the current release (see [New in 0.9.0](#new-in-090)). See [the chat integration](./BROWSER.md) for setup,
 cookie-independent consent, reconnecting and handling uncertain purchases.
 
 ## Merchant: onboard in four calls
@@ -301,11 +300,10 @@ it creates another hold. If a buyer abandons a known unpaid basket, call
 `releaseReservation(reservation.id)`; the server refuses release during payment.
 See [`examples/agent-basket.ts`](./examples/agent-basket.ts) for a runnable example.
 
-## Preview: 0.9.0-next
+## New in 0.9.0
 
-`npm install @alytegen/sdk@next`. The preview works against Alyte's development environment
-(`https://dev.alytegen.com`); the stable environment does not run these features yet, and names
-may still change before 0.9.0.
+Baskets that may shrink, seat requests, seat offers and the seating connection. The stable
+environment runs these features since 2026-11-28.
 
 **Baskets that may shrink.** A line may carry `minQuantity` (fewest units worth having),
 `required: false` (the line may be left out) and `step` (keep a multiple, e.g. `2` for pairs).
