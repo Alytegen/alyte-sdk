@@ -63,6 +63,7 @@ export class AlyteMerchant {
     allowedSchemes?: Scheme[];
     feeBearer?: FeeBearer;
     taxRateBps?: number;
+    shopType?: 'tickets' | 'goods';
   }): Promise<{ merchant: Merchant }> {
     return this.t.request('POST', '/v1/integration/merchants', input);
   }
@@ -75,13 +76,13 @@ export class AlyteMerchant {
    */
   updateShopDiscovery(
     merchantId: string,
-    input: { discoverable?: boolean; imageUrl?: string | null; embedOrigin?: string | null },
+    input: { discoverable?: boolean; imageUrl?: string | null; embedOrigin?: string | null; shopType?: 'tickets' | 'goods' },
   ): Promise<{ merchant: Merchant }> {
     return this.t.request('PATCH', `/v1/integration/merchants/${encodeURIComponent(merchantId)}`, input);
   }
 
   /** Optional location is metadata owned by this shop; the merchant may operate it. */
-  createEvent(input: { merchantId: string; title: string; startsAt: string; location?: { id: string; expectedRevision: number } }): Promise<{ event: EventItem }> {
+  createEvent(input: { merchantId: string; title: string; kind?: 'dated' | 'product'; startsAt?: string | null; location?: { id: string; expectedRevision: number } }): Promise<{ event: EventItem }> {
     return this.t.request('POST', '/v1/integration/events', input);
   }
 

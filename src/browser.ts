@@ -16,10 +16,27 @@ export interface BuyerAgent {
   id: string; name: string; kind: 'alyte' | 'byoa'; spendCapMinor: number; scheme: Scheme;
   quantity: number; instrumentToken?: string; instrumentStatus?: 'ok' | 'missing'; mandates: BuyerMandate[];
 }
+export type WatchFillPolicy = 'single' | 'keep_waiting';
+export interface BuyerWatchFill {
+  fillNo: number;
+  intentId: string;
+  quantity: number;
+  chargeMinor: number;
+  currency: string;
+  status: 'settled' | 'pending' | 'indeterminate' | 'declined' | 'released';
+  createdAt: string;
+  settledAt?: string;
+}
 export interface BuyerWatch {
   /** On a basket watch, `tierId` and `quantity` are those of its first required line; read `lines` for the basket. */
   id: string; agentId: string; merchantId: string; tierId: string; quantity: number;
   lines?: BuyerBasketLine[];
+  fillPolicy?: WatchFillPolicy;
+  minQuantity?: number;
+  filledQuantity?: number;
+  remainingQuantity?: number;
+  cumulativeChargeMinor?: number;
+  fills?: BuyerWatchFill[];
   status: 'queued' | 'paused' | 'firing' | 'awaiting_sca' | 'fired' | 'failed' | 'cancelled' | 'expired';
   result?: BuyerWatchResult; expiresAt?: string; createdAt: string; firedAt?: string;
   /** Absent on legacy watches and older servers: treat as availability. */
@@ -63,8 +80,10 @@ export interface WatchInstruction {
   requestId: string;
   agentId: string;
   /** One ticket type, or `lines` for a basket (never both). */
-  request: { kind: 'ticketing'; tierId: string; quantity: number } | { kind: 'ticketing'; lines: BuyerBasketLine[] };
+  request: { kind: 'ticketing'; tierId: string; quantity: number; minQuantity?: number } | { kind: 'ticketing'; lines: BuyerBasketLine[] };
   condition: WatchCondition;
+  /** `'keep_waiting'` accumulates partial fills on single-tier unseated items until `quantity` is reached. */
+  fillPolicy?: WatchFillPolicy;
   /** ISO-8601 with an explicit offset, e.g. 2026-11-01T12:00:00Z. */
   expiresAt: string;
 }
@@ -153,14 +172,14 @@ export function createBuyerClient(opts: BuyerClientOptions) {
     cancelPurchase: (purchaseId: string) => call<BuyerPurchaseState>('POST', `/purchases/${encodeURIComponent(purchaseId)}/cancel`, {}),
     payment: (intentId: string) => call<BuyerReceipt>('GET', `/payments/${encodeURIComponent(intentId)}`),
     /** Queue one ticket type, or a basket with `lines` (never both). Ask `watchCapabilities()` for `basketLines` first. */
-    watch: (input: { agentId: string; expiresInDays?: number } & ({ tierId: string; quantity: number; lines?: never } | { lines: BuyerBasketLine[]; tierId?: never; quantity?: never })) => {
+    watch: (input: { agentId: string; expiresInDays?: number } & ({ tierId: string; quantity: number; fillPolicy?: WatchFillPolicy; minQuantity?: number; lines?: never } | { lines: BuyerBasketLine[]; tierId?: never; quantity?: never })) => {
       if (input.lines === undefined) return call<{ watch: BuyerWatch }>('POST', '/watches', input);
       if ('tierId' in input || 'quantity' in input) throw new TypeError('A basket watch takes lines, not tierId or quantity');
       return call<{ watch: BuyerWatch }>('POST', '/watches', { agentId: input.agentId, lines: basketLines(input.lines), ...(input.expiresInDays !== undefined ? { expiresInDays: input.expiresInDays } : {}) });
     },
     cancelWatch: (watchId: string) => call<{ watch: BuyerWatch }>('DELETE', `/watches/${encodeURIComponent(watchId)}`),
     /** What this deployment enforces. Discovery only — the server still refuses anything unsupported. */
-    watchCapabilities: () => call<{ schemaVersion: 1; requestKinds: string[]; conditions: string[]; /** True when watches take basket `lines`. Absent on older servers. */ basketLines?: boolean; queuePolicy: string }>('GET', '/watch-capabilities'),
+    watchCapabilities: () => call<{ schemaVersion: 1; requestKinds: string[]; conditions: string[]; /** True when watches take basket `lines`. Absent on older servers. */ basketLines?: boolean; fillPolicies?: WatchFillPolicy[]; queuePolicy: string }>('GET', '/watch-capabilities'),
     /**
      * Conditional watch on its own strict route. Never falls back to `watch()` (which would drop the
      * condition) and never retries by itself: after an uncertain response, resend the SAME instruction.

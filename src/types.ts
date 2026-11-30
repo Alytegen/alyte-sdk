@@ -39,14 +39,18 @@ export interface Merchant {
   imageUrl?: string;
   /** Up to three partner origins (space- or comma-separated) allowed to embed the authorize page and call the buyer API from a browser (G14, L2). */
   embedOrigin?: string;
+  /** Buyer-facing wording style on the authorize page: 'tickets' (default) or 'goods'. */
+  shopType?: 'tickets' | 'goods';
 }
 
 export interface EventItem {
   id: string;
   merchantId: string;
   title: string;
-  /** ISO-8601 start time. */
-  startsAt: string;
+  /** 'dated' (default) for a scheduled event, or 'product' for a dateless product. */
+  kind?: 'dated' | 'product';
+  /** ISO-8601 start time, or null for a dateless product. */
+  startsAt: string | null;
   /** Per-customer ticket limit on this event, when set. */
   purchaseLimit?: { maxPerCustomer: number; maxHeldPerCustomer?: number };
 }
@@ -279,6 +283,11 @@ export interface MerchantBuyerWatch {
   tierTitle?: string;
   eventTitle?: string;
   quantity: number;
+  fillPolicy?: 'single' | 'keep_waiting';
+  minQuantity?: number;
+  filledQuantity?: number;
+  remainingQuantity?: number;
+  cumulativeChargeMinor?: number;
   agentId: string;
   createdAt: string;
   expiresAt?: string;

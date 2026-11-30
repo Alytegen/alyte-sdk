@@ -76,7 +76,7 @@ export interface InventoryCatalog {
   offers: Array<{
     ref: InventoryRef<'offer'>;
     variant: InventoryRef<'variant'>;
-    slot: InventoryRef<'slot'>;
+    slot: InventoryRef<'slot'> | null;
     title: string;
     /** Base unit price only; tax/processing fees are resolved by the quote path. */
     price: { kind: 'unit_base'; amountMinor: number; currency: string };
