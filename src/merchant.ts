@@ -1,4 +1,4 @@
-import { Transport, type ClientOptions } from './http.js';
+import { Transport, type MerchantClientOptions } from './http.js';
 import { MerchantAccessRules,MerchantMemberships } from './access.js';
 import type {
   BuyerSessionMint,
@@ -25,6 +25,11 @@ import type {
   PurchaseLimit,
   PurchaseLimitReadiness,
   SetPurchaseLimitInput,
+  PartnerLinkStatus,
+  PartnerMerchantCreateInput,
+  PartnerMerchantCreateResult,
+  PartnerMerchantList,
+  PartnerMerchantSummary,
 } from './types.js';
 
 /**
@@ -41,13 +46,74 @@ import type {
  */
 export class AlyteMerchant {
   private readonly t: Transport;
+  private readonly clientOpts: MerchantClientOptions;
   readonly accessRules:MerchantAccessRules;
   readonly memberships:MerchantMemberships;
-  constructor(opts: ClientOptions) {
+  constructor(opts: MerchantClientOptions) {
+    this.clientOpts = { ...opts };
     this.t = new Transport(opts);
     this.accessRules=new MerchantAccessRules(this.t);
     this.memberships=new MerchantMemberships(this.t);
   }
+
+  /**
+   * Return a delegated client acting on a linked sub-merchant account using your own partner API
+   * token (`X-Alyte-Partner-Tenant` header on allowlisted `/v1/integration/*` routes).
+   * Refuses chaining when called on an already-delegated client.
+   */
+  asPartner(merchantTenantId: string): AlyteMerchant {
+    if (this.t.partnerTenantId) {
+      throw new Error('Cannot chain asPartner() on an already-delegated partner client');
+    }
+    const target = (merchantTenantId ?? '').trim();
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(target)) {
+      throw new Error('merchantTenantId must be a valid non-empty tenant identifier');
+    }
+    return new AlyteMerchant({ ...this.clientOpts, partnerTenantId: target });
+  }
+
+  /**
+   * Partner-tier sub-merchant onboarding & management (`/v1/partner/merchants*`).
+   * Runs as your own enrolled partner organization (cannot be called on an `asPartner()` client).
+   */
+  readonly partner = {
+    merchants: {
+      /**
+       * Onboard a new sub-merchant account linked to your partner organization (`POST /v1/partner/merchants`).
+       * Requires a key-bound API token with `merchant:admin` scope and an active partner enrolment with
+       * merchant creation enabled. Idempotent on `externalRef`.
+       */
+      create: (input: PartnerMerchantCreateInput): Promise<PartnerMerchantCreateResult> => {
+        if (this.t.partnerTenantId) {
+          throw new Error('partner.merchants.create() cannot be called on a delegated asPartner() client');
+        }
+        return this.t.request('POST', '/v1/partner/merchants', input);
+      },
+      /**
+       * List sub-merchant accounts linked to your partner organization (`GET /v1/partner/merchants`).
+       * Requires a key-bound API token with `merchant:read` scope.
+       */
+      list: (opts: { status?: PartnerLinkStatus; limit?: number } = {}): Promise<PartnerMerchantList> => {
+        if (this.t.partnerTenantId) {
+          throw new Error('partner.merchants.list() cannot be called on a delegated asPartner() client');
+        }
+        const q = new URLSearchParams();
+        if (opts.status) q.set('status', opts.status);
+        if (opts.limit !== undefined) q.set('limit', String(opts.limit));
+        const qs = q.toString();
+        return this.t.request('GET', `/v1/partner/merchants${qs ? `?${qs}` : ''}`);
+      },
+      /**
+       * Read one sub-merchant account linked to your partner organization (`GET /v1/partner/merchants/:merchantTenantId`).
+       */
+      get: (merchantTenantId: string): Promise<{ merchant: PartnerMerchantSummary }> => {
+        if (this.t.partnerTenantId) {
+          throw new Error('partner.merchants.get() cannot be called on a delegated asPartner() client');
+        }
+        return this.t.request('GET', `/v1/partner/merchants/${encodeURIComponent(merchantTenantId)}`);
+      },
+    },
+  };
 
   /** Your tenant's full catalog: shops → events → tiers (with restriction fields). */
   catalog(): Promise<{ catalog: CatalogMerchant[] }> {
@@ -138,6 +204,8 @@ export class AlyteMerchant {
    * `maxPerCustomer` (`1..1000`) caps the tickets one customer can hold or buy;
    * `maxHeldPerCustomer` optionally caps unpaid tickets held at once;
    * `countWaitingWatches` decides whether queued purchases count while waiting.
+   * `policy` chooses what the limit recognises a customer by, and `policyPatch` changes
+   * only the identifiers it names (send one or the other).
    * PUT replaces the whole limit, and the first PUT counts the event's earlier sales.
    */
   setEventPurchaseLimit(
@@ -338,6 +406,12 @@ export class AlyteMerchant {
        *  `mandates:attest` scope and merchant-attested consent enabled for your account by Alyte
        *  (a contract is in place). The permission records that YOU attested it. */
       merchantAttested?: true;
+      /** Your own customer for this buyer. `ref` is YOUR customer ID (1–200 characters, not blank).
+       *  Alyte keeps only a keyed hash of it, scoped to this shop, and uses it to recognise the same
+       *  customer for an event's purchase limit: two buyer accounts under one customer ID share
+       *  one allowance. Every limit counts it unless its policy sets `customer_id: 'off'`. Send
+       *  it from your server; never take it from an agent. */
+      customer?: { ref?: string };
     }): Promise<BuyerSessionMint> =>
       this.t.request('POST', '/v1/integration/buyer-sessions', input),
   };

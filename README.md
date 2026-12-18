@@ -18,12 +18,12 @@ npm install @alytegen/sdk
 
 | Export | Credential | Runs where | Does |
 |---|---|---|---|
-| `AlyteMerchant` | API token (console → API keys) | your server only | shops, events, tiers, PSP links, buyer-session mint, payments visibility |
+| `AlyteMerchant` | API token (console → API keys) | your server only | shops, events, tiers, PSP links, buyer-session mint, payments visibility, partner sub-merchant onboarding & `asPartner()` delegation |
 | `AlyteAgent` | agent JWT | your agent runtime | discover → quote → hold → confirm |
-| `createWebhookHandler` / `verifyWebhookSignature` | webhook secret | your server | signed, at-least-once purchase events with typed dispatch |
+| `createWebhookHandler` / `verifyWebhookSignature` | webhook secret | your server | signed, at-least-once purchase & partner volume-band events with typed dispatch |
 | `exchangeBuyerSession` / `createBuyerClient` / `openConsent` / `openChallenge` from `@alytegen/sdk/browser` | bounded buyer bearer | partner browser/chat | isolated consent and challenge continuation, then buy/watch/list/revoke within existing authority |
 
-The browser entry arrived in 0.4.0; 0.9.0 is the current release (see [New in 0.9.0](#new-in-090)). See [the chat integration](./BROWSER.md) for setup,
+The browser entry arrived in 0.4.0; **0.10.0** is the current release (see [New in 0.10.0](#new-in-0100)). See [the chat integration](./BROWSER.md) for setup,
 cookie-independent consent, reconnecting and handling uncertain purchases.
 
 ## Merchant: onboard in four calls
@@ -42,6 +42,38 @@ await alyte.linkPsp(merchant.id, {                 // YOUR Stripe — money sett
 const { event } = await alyte.createEvent({ merchantId: merchant.id, title: 'Warsaw', startsAt: '2026-11-04T19:00:00Z' });
 const { tier }  = await alyte.createTier({ eventId: event.id, title: 'GA', priceMinor: 4900, currency: 'EUR', kind: 'general', availableCount: 500 });
 ```
+
+## Partner platforms: onboard and operate sub-merchants
+
+Enrolled platform and reseller partners can onboard sub-merchant accounts (when `PARTNER_ONBOARDING_ENABLED`
+is enabled on the deployment) and act on linked sub-merchants with their own key-bound partner API token
+(when `PARTNER_ACCESS_ENABLED` is enabled):
+
+```ts
+const partner = new AlyteMerchant({ baseUrl: ALYTE_URL, token: PARTNER_ADMIN_API_TOKEN });
+
+// 1. Idempotently create a linked sub-merchant account (starts with liveEnabled: false)
+const { tenant, link } = await partner.partner.merchants.create({
+  externalRef: 'venue-42',
+  displayName: 'Festival Tickets Berlin',
+  ownerEmail: 'owner@festival-berlin.example',
+});
+
+// 2. List or read your linked sub-merchants
+const { merchants } = await partner.partner.merchants.list({ status: 'active' });
+
+// 3. Operate allowlisted catalog/webhook/limit endpoints on a linked sub-merchant
+const sub = partner.asPartner(tenant.id); // sends X-Alyte-Partner-Tenant
+const { catalog } = await sub.catalog();
+await sub.setEventPurchaseLimit(eventId, { maxPerCustomer: 4, policyPatch: { customer_id: 'off' } });
+```
+
+`asPartner()` clients cannot be chained and cannot call `partner.merchants.*`. Delegation covers
+allowlisted catalog, inventory, purchase-limit, and webhook routes (subject to the sub-merchant's
+granted access role — `integrator` or `operator`). Each sub-merchant keeps its own isolated tenant,
+shops, and PSP credentials; Alyte never holds or routes funds. Advisory annual volume-band notices
+(`partner.volume_band` at 80% `warning` and 100% `reached`) dispatch through `onPartnerVolumeBand`
+in `createWebhookHandler`. See [`examples/partner-platform.ts`](./examples/partner-platform.ts).
 
 ## Inventory management
 
@@ -95,7 +127,9 @@ Use `setEventPurchaseLimit`, `getEventPurchaseLimit` and `clearEventPurchaseLimi
 cap the tickets one customer can hold or buy across an event (`maxPerCustomer`, optional
 `maxHeldPerCustomer` for unpaid holds, and optional `countWaitingWatches` for queued
 purchases). `PUT` replaces the whole limit, and the first `PUT` counts earlier sales on
-the event.
+the event. `policy` chooses what the limit recognises a customer by; to change one
+identifier of an existing limit, send `policyPatch` (for example
+`{ customer_id: 'off' }`) and not the whole policy a read returned.
 
 ## Access rules and membership
 
@@ -232,11 +266,14 @@ a promise of tickets.
 ```ts
 import { createWebhookHandler } from '@alytegen/sdk';
 
-const handler = createWebhookHandler({
-  secret: ALYTE_WEBHOOK_SECRET,
-  onPaymentSettled: async (evt) => issueTickets(evt),   // runs at least once — make it idempotent
-  onWatchFailed:    async (evt) => notifyBuyer(evt),
-});
+const handler = createWebhookHandler(
+  { secret: ALYTE_WEBHOOK_SECRET },
+  {
+    onSettled:           async (evt) => issueTickets(evt),   // runs at least once — make it idempotent
+    onWatchFailed:       async (evt) => notifyBuyer(evt),
+    onPartnerVolumeBand: async (evt) => logVolumeBand(evt),  // 80% warning / 100% reached for partners
+  },
+);
 ```
 
 ## Agent: the buy path
@@ -281,7 +318,7 @@ if (outcome.status === 'settled' && outcome.result.status === 'authorized'
 
 A basket holds 1–20 lines from one merchant in one currency, atomically. In 0.8.0 every line
 must fit in full; the preview adds baskets that may shrink within limits you set and seat
-requests (see [Preview](#preview-090-next)). The server enforces link rules,
+requests (see [New in 0.9.0](#new-in-090)). The server enforces link rules,
 party-size limits, add-on permission and spending caps across the whole basket.
 The `BasketQuote` has `lines` and one `chargeMinor`; it has no single `unitPriceMinor`.
 
@@ -299,6 +336,14 @@ the saved reservation, inputs and idempotency key. Reserve is not idempotent: re
 it creates another hold. If a buyer abandons a known unpaid basket, call
 `releaseReservation(reservation.id)`; the server refuses release during payment.
 See [`examples/agent-basket.ts`](./examples/agent-basket.ts) for a runnable example.
+
+## New in 0.10.0
+
+- **Partner sub-merchant onboarding & management (`AlyteMerchant.partner.merchants`):** `create` (idempotent on `externalRef`), `list`, and `get` over `/v1/partner/merchants*` with key-bound partner API tokens, plus `PartnerMerchantCreateInput`, `PartnerMerchantCreateResult`, `PartnerMerchantSummary`, `PartnerMerchantList`, `PartnerMerchantTenant`, and `PartnerLink`.
+- **Delegated partner operations (`AlyteMerchant.asPartner`):** `partner.asPartner(merchantTenantId)` (or `MerchantClientOptions.partnerTenantId`) sends `X-Alyte-Partner-Tenant` on allowlisted `/v1/integration/*` routes without chaining.
+- **Partner volume-band webhooks:** `PartnerVolumeBand`, `PartnerVolumeBandThreshold`, and `onPartnerVolumeBand` on `handleWebhook` / `createWebhookHandler` for `partner.volume_band` advisory notices (`warning` at 80%, `reached` at 100%).
+- **Per-customer purchase-limit identity & policy patches:** `buyerSessions.mint({ customer: { ref } })`, `BuyerSessionMint.customerRefRecorded`, `PurchaseLimitPolicy`, `PurchaseLimit.policy`, and `SetPurchaseLimitInput.policy` / `policyPatch`.
+- **Basket settlement line detail (from 0.9.1):** `PaymentLine`, `PaymentLineSeat`, and `reservationId`, `allocationId`, and `lines` on `PaymentRow` and `PaymentSettled`.
 
 ## New in 0.9.0
 
@@ -379,7 +424,8 @@ design. Alyte's server runs Node 22; this SDK supports Node 18 and later.
   complete, one-file merchant server: hand-off, webhook receipt, exactly-once fulfilment,
   and a diagnostic endpoint for when something goes wrong.
 - [`examples/merchant-onboard.ts`](./examples/merchant-onboard.ts),
-  [`examples/agent-buy.ts`](./examples/agent-buy.ts) — the two paths above, runnable.
+  [`examples/partner-platform.ts`](./examples/partner-platform.ts),
+  [`examples/agent-buy.ts`](./examples/agent-buy.ts) — the onboarding, partner platform, and agent buy paths, runnable.
 - Issues and questions: <https://github.com/Alytegen/alyte-sdk/issues>.
 
 ## License

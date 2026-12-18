@@ -68,6 +68,29 @@ export interface WatchActionRequired {
   quantity?: number;
 }
 
+export type PartnerVolumeBandThreshold = 'warning' | 'reached';
+
+/**
+ * Advisory annual volume-band notice for an enrolled partner (`partner.volume_band`).
+ * Fires once per `(year, planId, threshold)` at 80% (`warning`) and 100% (`reached`) of the
+ * partner package's annual band; never blocks checkout.
+ */
+export interface PartnerVolumeBand {
+  /** Calendar year (UTC) being tracked. */
+  year: number;
+  planId: string;
+  planName: string;
+  /** `warning` = 80% of annual band; `reached` = 100% of annual band. */
+  threshold: PartnerVolumeBandThreshold;
+  /** Calendar-year gross sales across linked sub-merchants, integer minor units. */
+  usedMinor: number;
+  /** Annual band limit for `planId`, integer minor units. */
+  limitMinor: number;
+  currency: string;
+  /** ISO-8601 timestamp when the threshold was first crossed. */
+  crossedAt: string;
+}
+
 /** A signed delivery carrying no payment data. NEVER fulfil on this. */
 export interface WebhookTest {
   [key: string]: unknown;
@@ -80,6 +103,8 @@ export interface PurchaseHandlers {
   onWatchFailed?: (data: WatchFailed, event: AlyteEventEnvelope<WatchFailed>) => Promise<void> | void;
   /** The merchant owns buyer outreach. Deduplicate by eventId; do not buy again or fulfil. */
   onWatchActionRequired?: (data: WatchActionRequired, event: AlyteEventEnvelope<WatchActionRequired>) => Promise<void> | void;
+  /** Advisory annual volume-band notice (80% warning / 100% reached) for an enrolled partner. */
+  onPartnerVolumeBand?: (data: PartnerVolumeBand, event: AlyteEventEnvelope<PartnerVolumeBand>) => Promise<void> | void;
   /** A test delivery — use it to prove your signature check works. */
   onTest?: (event: AlyteEventEnvelope<WebhookTest>) => Promise<void> | void;
   /** Any event type this SDK version does not know. Default: ignored. */
@@ -167,6 +192,9 @@ export async function handleWebhook(
       break;
     case 'watch.action_required':
       await handlers.onWatchActionRequired?.(event.data as WatchActionRequired, event as AlyteEventEnvelope<WatchActionRequired>);
+      break;
+    case 'partner.volume_band':
+      await handlers.onPartnerVolumeBand?.(event.data as PartnerVolumeBand, event as AlyteEventEnvelope<PartnerVolumeBand>);
       break;
     case 'webhook.test':
       await handlers.onTest?.(event as AlyteEventEnvelope<WebhookTest>);

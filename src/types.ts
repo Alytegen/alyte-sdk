@@ -55,6 +55,22 @@ export interface EventItem {
   purchaseLimit?: { maxPerCustomer: number; maxHeldPerCustomer?: number };
 }
 
+/**
+ * What a ticket limit does with each identifier of a customer. `direct` counts tickets by it;
+ * `corroborated` counts only when another identifier agrees; `flag_only` records a match without
+ * refusing; `off` ignores it. `account` always counts.
+ */
+export interface PurchaseLimitPolicy {
+  account?: 'direct';
+  card_fingerprint?: 'direct' | 'off';
+  card_masked?: 'corroborated' | 'flag_only' | 'off';
+  email_verified?: 'direct' | 'off';
+  email_unverified?: 'direct' | 'corroborated' | 'flag_only' | 'off';
+  /** The shop's own customer ID (`customer.ref` on the buyer session). `direct` unless set to `off`. */
+  customer_id?: 'direct' | 'off';
+  address?: 'direct' | 'corroborated' | 'flag_only' | 'off';
+}
+
 /** Per-event customer ticket limit record (`GET/PUT /v1/integration/events/:id/purchase-limit`). */
 export interface PurchaseLimit {
   eventId: string;
@@ -63,6 +79,11 @@ export interface PurchaseLimit {
   maxHeldPerCustomer?: number;
   /** Whether queued purchases count toward the limit while waiting; null when not chosen, which counts. */
   countWaitingWatches: boolean | null;
+  /**
+   * The policy in force, with every identifier filled in: the ones you chose and the defaults
+   * for the rest. Do not send it back as `policy`; change one identifier with `policyPatch`.
+   */
+  policy: Required<PurchaseLimitPolicy>;
   revision: number;
   updatedBy?: string;
   updatedAt: string;
@@ -75,11 +96,25 @@ export interface PurchaseLimitReadiness {
   ticketsNotCounted: number;
 }
 
-/** Body for `AlyteMerchant.setEventPurchaseLimit`. Whole numbers only (`1..1000`); PUT replaces the whole limit. */
+/**
+ * Body for `AlyteMerchant.setEventPurchaseLimit`. Whole numbers only (`1..1000`); PUT replaces the
+ * whole limit, except that the stored policy stays when neither `policy` nor `policyPatch` is sent.
+ */
 export interface SetPurchaseLimitInput {
   maxPerCustomer: number;
   maxHeldPerCustomer?: number;
   countWaitingWatches?: boolean;
+  /**
+   * Replaces the stored policy. Send only the identifiers you choose: each one sent is recorded
+   * as your choice, and a later change of its default leaves it alone. An identifier left out
+   * takes its default. Not together with `policyPatch`.
+   */
+  policy?: PurchaseLimitPolicy;
+  /**
+   * Changes only the identifiers it names; every other one stays as stored. Use this to change
+   * one identifier of an existing limit. Not together with `policy`.
+   */
+  policyPatch?: PurchaseLimitPolicy;
 }
 
 export interface Tier {
@@ -210,9 +245,12 @@ export interface BuyerSessionMint {
   /** RELATIVE single-use redeem path — compose with your Alyte base URL and
    *  redirect your user there to drop them into the shop's authorize page. */
   redeemPath: string;
+  /** Present only when you sent `customer.ref`: whether Alyte recorded it for the purchase limit.
+   *  `false` means this deployment cannot make identity keys; the session is valid without it. */
+  customerRefRecorded?: boolean;
 }
 
-/** A row on the merchant payments feed (`GET /v1/integration/payments`). */
+/** One seat allocated on a settled payment line. */
 export interface PaymentLineSeat {
   seatId: string;
   section?: string;
@@ -232,6 +270,7 @@ export interface PaymentLine {
   seats?: PaymentLineSeat[];
 }
 
+/** A row on the merchant payments feed (`GET /v1/integration/payments`). */
 export interface PaymentRow {
   intentId: string;
   tenantId: string;
@@ -359,4 +398,90 @@ export interface SeatingProviderTest {
   offers?: SeatingProviderPing;
   /** Chart problems that do not block verification (e.g. a group no ticket type can fill). */
   chartWarnings?: string[];
+}
+
+export type PartnerType = 'platform' | 'reseller';
+export type PartnerBillingMode = 'partner_pays' | 'merchant_pays';
+export type PartnerLinkStatus = 'active' | 'ended';
+export type PartnerAccessRole = 'none' | 'integrator' | 'operator';
+
+/** Tenant record returned when a partner onboards a sub-merchant (`POST /v1/partner/merchants`). */
+export interface PartnerMerchantTenant {
+  id: string;
+  accountCode: string;
+  displayName: string;
+  status: 'provisioning' | 'active' | 'suspended' | 'archived';
+  isolation: 'pooled' | 'silo';
+  siloStatus: 'none' | 'provisioning' | 'migrating' | 'ready';
+  workosOrgId?: string;
+  liveEnabled: boolean;
+  embedEnabled: boolean;
+  createdAt: string;
+  createdBy?: string;
+}
+
+/** Active or ended partner ↔ sub-merchant relationship link. */
+export interface PartnerLink {
+  id: string;
+  partnerTenantId: string;
+  merchantTenantId: string;
+  partnerType: PartnerType;
+  billingMode: PartnerBillingMode;
+  accessRole: PartnerAccessRole;
+  status: PartnerLinkStatus;
+  note?: string;
+  createdBy: string;
+  createdAt: string;
+  endedBy?: string;
+  endedAt?: string;
+  partnerDisplayName?: string;
+  merchantDisplayName?: string;
+}
+
+/** Body for `AlyteMerchant.partner.merchants.create` (`POST /v1/partner/merchants`). */
+export interface PartnerMerchantCreateInput {
+  /** Your stable unique reference for this sub-merchant (1–128 chars). Identical replays return the existing account. */
+  externalRef: string;
+  /** Sub-merchant organization display name (1–120 chars). */
+  displayName: string;
+  /** Optional first owner email to invite when WorkOS is enabled. */
+  ownerEmail?: string;
+  /** Defaults to your partner enrolment's defaultBillingMode. */
+  billingMode?: PartnerBillingMode;
+  /** Optional internal note (max 500 chars). */
+  note?: string;
+}
+
+/** Result of `AlyteMerchant.partner.merchants.create`. */
+export interface PartnerMerchantCreateResult {
+  tenant: PartnerMerchantTenant;
+  link: PartnerLink;
+  workosOrgId?: string;
+  invited?: string;
+  emailDelivery?: 'workos' | 'sent' | 'failed' | 'unknown';
+  /** True when the request replayed an already-completed `(partnerTenantId, externalRef)`. */
+  idempotentReplay: boolean;
+}
+
+/** Summary row returned by `AlyteMerchant.partner.merchants.list` and `.get`. */
+export interface PartnerMerchantSummary {
+  tenantId: string;
+  displayName: string;
+  accountCode: string;
+  status: 'provisioning' | 'active' | 'suspended' | 'archived';
+  liveEnabled: boolean;
+  linkId: string;
+  partnerType: PartnerType;
+  billingMode: PartnerBillingMode;
+  linkStatus: PartnerLinkStatus;
+  accessRole: PartnerAccessRole;
+  externalRef?: string;
+  note?: string;
+  createdAt: string;
+  linkedAt: string;
+  endedAt?: string;
+}
+
+export interface PartnerMerchantList {
+  merchants: PartnerMerchantSummary[];
 }
